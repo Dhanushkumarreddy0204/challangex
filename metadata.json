@@ -1,0 +1,5 @@
+{
+  "name": "ChallengeX",
+  "description": "A secure, role-based login interface for ChallengeX featuring comprehensive validation, accessible UI, and JWT authentication flow simulation.",
+  "requestFramePermissions": []
+}

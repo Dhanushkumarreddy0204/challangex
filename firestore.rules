@@ -1,0 +1,128 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // --- Helper Functions ---
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isMe(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Check if the current user has 'admin' role in their profile
+    // OR if their email is in the allowed admin list (bootstrapping)
+    function isAdmin() {
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+         request.auth.token.email == 'cdhanushkumarreddy@gmail.com' ||
+         request.auth.token.email == 'jaanu@gmail.com'
+      );
+    }
+
+    // --- Collection Rules ---
+
+    // 1. ADMIN PROFILES
+    match /admins/{adminId} {
+      // Allow public read to facilitate Admin Code lookup during Registration (unauthenticated)
+      allow read: if true; 
+      allow write: if isMe(adminId);
+    }
+
+    // 2. USERS (Students & Admins)
+    match /users/{userId} {
+      // Self-management
+      allow get, update, delete: if isMe(userId);
+      allow create: if isMe(userId);
+      
+      // Admin: Read students linked to them
+      // Query MUST include: where('adminId', '==', auth.uid)
+      allow list: if isAdmin() && resource.data.adminId == request.auth.uid;
+      // Admin: Get specific student
+      allow get: if isAdmin() && resource.data.adminId == request.auth.uid;
+      
+      // Admin: Create/Update students (e.g. Seeding)
+      allow create: if isAdmin() && request.resource.data.adminId == request.auth.uid;
+      allow update, delete: if isAdmin() && resource.data.adminId == request.auth.uid;
+      
+      // Subcollection: Contest History
+      match /contestHistory/{historyId} {
+        allow read, write: if isMe(userId) || (isAdmin() && get(/databases/$(database)/documents/users/$(userId)).data.adminId == request.auth.uid);
+      }
+    }
+
+    // 3. CONTESTS
+    match /contests/{contestId} {
+      allow create: if isSignedIn() && request.resource.data.adminId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.adminId == request.auth.uid;
+      
+      // READ RULES
+      // 1. Admins: Read own contests OR read all if super admin (simplified to own for now)
+      // 2. Students: Read contests from their linked admin.
+      allow read: if isSignedIn() && (
+          resource.data.adminId == request.auth.uid || 
+          isAdmin() ||
+          (
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adminId == resource.data.adminId
+          )
+      );
+    }
+
+    // 4. CHALLENGES
+    match /challenges/{challengeId} {
+      allow create: if isSignedIn() && request.resource.data.adminId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.adminId == request.auth.uid;
+      
+      allow read: if isSignedIn() && (
+          resource.data.adminId == request.auth.uid || 
+          isAdmin() ||
+          (
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.adminId == resource.data.adminId
+          )
+      );
+    }
+
+    // 5. SUBMISSIONS
+    match /submissions/{submissionId} {
+      allow create: if isSignedIn();
+      
+      // Read: Owner or Admin
+      allow read: if isMe(resource.data.userId) || 
+                     (isAdmin() && resource.data.adminId == request.auth.uid);
+      
+      allow update, delete: if isSignedIn() && resource.data.adminId == request.auth.uid;
+    }
+
+    // 6. LANGUAGES & COURSES
+    // Global shared resources - Readable by all signed in
+    match /languages/{langId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    match /courses/{courseId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+      match /modules/{moduleId} {
+        allow read: if isSignedIn();
+        allow write: if isAdmin();
+      }
+    }
+
+    // 7. STUDENT PROGRESS
+    match /student_progress/{userId} {
+      allow read, write: if isMe(userId) || (isAdmin() && get(/databases/$(database)/documents/users/$(userId)).data.adminId == request.auth.uid);
+    }
+    
+    // 8. SYSTEM METRICS
+    match /system/{docId} {
+      allow read: if isSignedIn(); // Allow reading global metrics (if used)
+      allow write: if isSignedIn();
+    }
+  }
+}
